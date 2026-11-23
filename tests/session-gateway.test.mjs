@@ -418,7 +418,12 @@ test("actual route is server-only, independently disabled and controls non-POST 
     fetch() { calls++; throw new Error("Offline network guard"); },
     require(name) {
       if (name === "server-only") return {};
-      assert.equal(name, "@/lib/server/session-gateway"); return sessionGateway;
+      if (name === "@/lib/server/session-gateway") return sessionGateway;
+      assert.equal(name, "@/lib/server/operator-test-access");
+      return { createOperatorTestAccess: () => ({
+        authorized: () => true,
+        reject: () => Response.json({ detail: "Unavailable." }, { status: 503, headers: { "Cache-Control": "no-store" } }),
+      }) };
     },
   });
   assert.equal(route.runtime, "nodejs"); assert.equal(route.dynamic, "force-dynamic");
