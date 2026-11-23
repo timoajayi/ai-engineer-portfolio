@@ -4,6 +4,7 @@ import { loadGatewayModules } from './helpers/chat-gateway-loader.mjs';
 
 const environment = {
   VERCEL: '1', VERCEL_ENV: 'production', NODE_ENV: 'production', CHAT_ENABLED: 'true',
+  OPERATOR_CHAT_ACCESS_MODE: 'public',
   APP_ORIGIN: 'https://portfolio.example.test', AI_ASSISTANT_BACKEND_URL: 'https://backend.example.test',
   AI_ASSISTANT_CHAT_TOKEN: 'c'.repeat(43), AI_ASSISTANT_BACKEND_TOKEN: 'i'.repeat(43),
   GATEWAY_ASSERTION_ISSUER: 'portfolio-gateway', GATEWAY_ASSERTION_AUDIENCE: 'portfolio-backend',

@@ -55,6 +55,15 @@ file is read or changed during implementation/testing.
 | `GATEWAY_ASSERTION_KEY_NOT_BEFORE` | Canonical decimal integer UTC Unix seconds. |
 | `GATEWAY_ASSERTION_KEY_NOT_AFTER` | Canonical decimal integer UTC Unix seconds. |
 | `GATEWAY_INGRESS_POLICY` | Exact approved ingress-policy identifier, matching provider and backend authority/resolver. |
+| `OPERATOR_CHAT_ACCESS_MODE` | Optional server-only mode. Omitted or `operator` requires temporary operator access; exact `public` explicitly removes this additional gate. Invalid values fail closed. |
+| `OPERATOR_CHAT_ACCESS_SECRET` | Dedicated 32-byte random secret encoded as canonical unpadded base64url (43 characters). Server-only; never reuse another credential. |
+
+During restricted testing, the operator gate runs before both frontend chat routes.
+The server-rendered `/operator-chat-access` form sets a 15-minute signed
+`Secure`, `HttpOnly`, `SameSite=Strict`, host-only cookie. Failed unlock attempts
+are bounded per canonical Vercel ingress address within each function process.
+This gate does not replace Turnstile or backend authentication and does not put
+the operator secret in browser JavaScript.
 
 `CHAT_SESSION_ENABLED` remains independent and unchanged. Changing either flag
 does not enable the other. Equal chat/issuance credentials and obvious signing-key
