@@ -152,8 +152,16 @@ test("successful issuance maps exact proof-only backend contract and strips all 
   assert.equal(init.credentials, "omit");
   assert.equal(init.cache, "no-store");
   assert.deepEqual([...new Headers(init.headers)], [
-    ["accept", "application/json"], ["authorization", `Bearer ${BEARER}`], ["content-type", "application/json"],
+    ["accept", "application/json"], ["accept-encoding", "identity"],
+    ["authorization", `Bearer ${BEARER}`], ["content-type", "application/json"],
   ]);
+});
+
+test("identity-encoded successful JSON response is accepted", async () => {
+  const h = harness({ fetch: () => Promise.resolve(Response.json(validResult(), {
+    status: 201, headers: { "Content-Encoding": "identity" },
+  })) });
+  await check(await h.handle(request()), 201);
 });
 
 test("cookie has fixed host-only secure attributes and exact absolute backend expiry", async () => {
@@ -428,7 +436,10 @@ test("response size is bounded for declared and streamed bodies; overflow cancel
 });
 
 test("backend unsupported content types, encodings, bad UTF-8 and broken streams are safe", async () => {
-  for (const headers of [{}, { "Content-Type": "text/html" }, { "Content-Type": "application/json", "Content-Encoding": "gzip" },
+  for (const headers of [{}, { "Content-Type": "text/html" },
+    ...["gzip", "br", "deflate", "gzip, br"].map((encoding) => ({
+      "Content-Type": "application/json", "Content-Encoding": encoding,
+    })),
     { "Content-Type": "application/json", "Content-Length": "1, 1" }]) {
     const h = harness({ fetch: () => Promise.resolve(new Response(JSON.stringify(validResult()), { status: 201, headers })) });
     await check(await h.handle(request()), 502);

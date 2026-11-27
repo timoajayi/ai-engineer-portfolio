@@ -237,6 +237,7 @@ export function createSessionGateway(dependencies: Dependencies) {
                 "Authorization": `Bearer ${config.bearer}`,
                 "Content-Type": "application/json",
                 "Accept": "application/json",
+                "Accept-Encoding": "identity",
               },
               body: JSON.stringify({ proof: body.proof }),
               signal, redirect: "manual", credentials: "omit", cache: "no-store",
