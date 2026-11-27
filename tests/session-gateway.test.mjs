@@ -52,16 +52,19 @@ function streamed(body, headers = {}, signal) {
 
 function harness(options = {}) {
   const calls = [];
-  const handle = sessionGateway.createSessionGateway({
+  const logs = [];
+  const gateway = options.gateway ?? sessionGateway;
+  const handle = gateway.createSessionGateway({
     readEnvironment: () => ({ ...config, ...options.environment }),
     now: options.now ?? (() => NOW),
+    ...(options.captureLogs === false ? {} : { logFailure: (reasonCode) => logs.push(reasonCode) }),
     fetch: (...args) => {
       calls.push(args);
       return options.fetch ? options.fetch(...args) : Promise.resolve(Response.json(validResult(), { status: 201 }));
     },
     bodyTimeoutMs: 25, upstreamTimeoutMs: 25,
   });
-  return { calls, handle };
+  return { calls, handle, logs };
 }
 
 async function check(response, status) {
@@ -351,6 +354,61 @@ test("expiry must be a safe future integer within the four-hour ceiling", async 
     assert.ok(Date.parse(response.headers.get("Set-Cookie").split("Expires=")[1]) <= expires_at * 1000);
     await check(response, 201);
   }
+});
+
+test("502 paths emit only a sanitized diagnostic reason code", async () => {
+  const cases = [
+    ["upstream_response_headers_invalid", () => Promise.resolve(new Response("{}", {
+      status: 201, headers: { "Content-Type": "text/plain" },
+    }))],
+    ["upstream_response_json_invalid", () => Promise.resolve(new Response("not-json", {
+      status: 201, headers: { "Content-Type": "application/json" },
+    }))],
+    ["upstream_response_body_too_large", () => Promise.resolve(new Response("x".repeat(2049), {
+      status: 201, headers: { "Content-Type": "application/json" },
+    }))],
+    ["upstream_response_body_read_failed", () => Promise.resolve(new Response(new ReadableStream({
+      pull(controller) { controller.error(new Error(`${PROOF} ${SESSION} ${BEARER}`)); },
+    }), { status: 201, headers: { "Content-Type": "application/json" } }))],
+    ["upstream_response_schema_invalid", () => Promise.resolve(Response.json({ token: SESSION }, { status: 201 }))],
+    ["upstream_status_unexpected", () => Promise.resolve(Response.json({}, { status: 500 }))],
+    ["upstream_network_error", () => Promise.reject(new Error(`${PROOF} ${SESSION} ${BEARER}`))],
+  ];
+  for (const [reason, fetch] of cases) {
+    const h = harness({ fetch });
+    await check(await h.handle(request()), 502);
+    assert.deepEqual(h.logs, [reason]);
+    assert.doesNotMatch(JSON.stringify(h.logs), new RegExp(`${SESSION}|${BEARER}|${PROOF}|${PRIVATE}`));
+  }
+});
+
+test("response construction failures emit a dedicated sanitized reason code", async () => {
+  class ConstructionFailureResponse extends Response {
+    static json(value, init) {
+      if (value?.status === "ready") throw new Error(`${SESSION} ${BEARER} ${PROOF}`);
+      return Response.json(value, init);
+    }
+  }
+  const gateway = loadTypeScript("../src/lib/server/session-gateway.ts", { Response: ConstructionFailureResponse });
+  const h = harness({ gateway });
+  await check(await h.handle(request()), 502);
+  assert.deepEqual(h.logs, ["upstream_response_construction_failed"]);
+});
+
+test("default server log is structured and contains only the diagnostic event and code", async () => {
+  const logLines = [];
+  const gateway = loadTypeScript("../src/lib/server/session-gateway.ts", {
+    console: { error: (line) => logLines.push(line) },
+  });
+  const h = harness({ gateway, captureLogs: false, fetch: () => Promise.resolve(new Response("bad", {
+    status: 201, headers: { "Content-Type": "application/json" },
+  })) });
+  await check(await h.handle(request()), 502);
+  assert.deepEqual(logLines.map((line) => JSON.parse(line)), [{
+    event: "chat_session_gateway_failure",
+    reason_code: "upstream_response_json_invalid",
+  }]);
+  assert.doesNotMatch(logLines.join(""), new RegExp(`${SESSION}|${BEARER}|${PROOF}|${PRIVATE}`));
 });
 
 test("response size is bounded for declared and streamed bodies; overflow cancels", async () => {

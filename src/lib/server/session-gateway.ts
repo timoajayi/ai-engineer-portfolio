@@ -10,6 +10,7 @@ type Environment = {
 type Dependencies = {
   readEnvironment: () => Environment;
   fetch: typeof fetch;
+  logFailure?: (reasonCode: string) => void;
   now?: () => number;
   bodyTimeoutMs?: number;
   upstreamTimeoutMs?: number;
@@ -20,8 +21,17 @@ const INVALID = "Invalid session request.";
 const SESSION_LIFETIME_CEILING_SECONDS = 14_400;
 
 class SessionError extends Error {
-  constructor(readonly status: number, message = UNAVAILABLE) {
+  constructor(readonly status: number, message = UNAVAILABLE, readonly reasonCode?: string) {
     super(message);
+  }
+}
+
+function log502(dependencies: Dependencies, reasonCode: string) {
+  try {
+    if (dependencies.logFailure) dependencies.logFailure(reasonCode);
+    else console.error(JSON.stringify({ event: "chat_session_gateway_failure", reason_code: reasonCode }));
+  } catch {
+    // Diagnostics must never change the request result.
   }
 }
 
@@ -142,6 +152,7 @@ async function deadline<T>(
 async function readObject(
   body: ReadableStream<Uint8Array> | null, headers: Headers, signal: AbortSignal,
   limit: number, invalid: SessionError, oversized: SessionError,
+  readFailure = invalid, parseFailure = invalid,
 ) {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const cancel = () => { void reader?.cancel().catch(() => {}); };
@@ -168,10 +179,16 @@ async function readObject(
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     // Preserve BOM so the strict JSON parser rejects it rather than hiding it.
-    return strictObject(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      return strictObject(text);
+    } catch {
+      throw parseFailure;
+    }
   } catch (error) {
     if (error instanceof SessionError) throw error;
-    throw invalid;
+    throw readFailure;
   } finally {
     signal.removeEventListener("abort", cancel);
     cancel(); // Never await cancellation of a stalled stream.
@@ -224,17 +241,24 @@ export function createSessionGateway(dependencies: Dependencies) {
               body: JSON.stringify({ proof: body.proof }),
               signal, redirect: "manual", credentials: "omit", cache: "no-store",
             });
-            if (response.status !== 201 || !hasJsonType(response.headers) ||
-              ![null, "identity"].includes(response.headers.get("Content-Encoding"))) {
+            if (response.status !== 201) {
               void response.body?.cancel().catch(() => {});
               // Backend 401/404 indicate service configuration failure, not a
               // request for browser credentials. Never relay its error body.
               const status = [400, 403, 409, 413, 415, 422, 429, 503, 504].includes(response.status)
                 ? response.status : 502;
-              throw new SessionError(status);
+              throw new SessionError(status, UNAVAILABLE, status === 502 ? "upstream_status_unexpected" : undefined);
+            }
+            if (!hasJsonType(response.headers) ||
+              ![null, "identity"].includes(response.headers.get("Content-Encoding"))) {
+              void response.body?.cancel().catch(() => {});
+              throw new SessionError(502, UNAVAILABLE, "upstream_response_headers_invalid");
             }
             const result = await readObject(response.body, response.headers, signal, 2048,
-              new SessionError(502), new SessionError(502));
+              new SessionError(502, UNAVAILABLE, "upstream_response_body_invalid"),
+              new SessionError(502, UNAVAILABLE, "upstream_response_body_too_large"),
+              new SessionError(502, UNAVAILABLE, "upstream_response_body_read_failed"),
+              new SessionError(502, UNAVAILABLE, "upstream_response_json_invalid"));
             const { token, expires_at: expires } = result;
             const nowMs = (dependencies.now ?? Date.now)();
             if (Object.keys(result).length !== 2 || typeof token !== "string" ||
@@ -244,26 +268,33 @@ export function createSessionGateway(dependencies: Dependencies) {
               !Number.isSafeInteger(expires) || !Number.isSafeInteger(nowMs) ||
               typeof expires !== "number" || expires <= nowMs / 1000 ||
               expires > Math.floor(nowMs / 1000) + SESSION_LIFETIME_CEILING_SECONDS) {
-              throw new SessionError(502);
+              throw new SessionError(502, UNAVAILABLE, "upstream_response_schema_invalid");
             }
             if (signal.aborted || request.signal.aborted) throw new SessionError(504);
             // Construct only after the entire strict response is validated.
             // Expires is absolute and is never later than backend expiration.
-            return Response.json({ status: "ready" }, {
-              status: 201,
-              headers: {
-                "Cache-Control": "no-store",
-                "Set-Cookie": `__Host-portfolio-chat=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Expires=${new Date(expires * 1000).toUTCString()}`,
-              },
-            });
+            try {
+              return Response.json({ status: "ready" }, {
+                status: 201,
+                headers: {
+                  "Cache-Control": "no-store",
+                  "Set-Cookie": `__Host-portfolio-chat=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Expires=${new Date(expires * 1000).toUTCString()}`,
+                },
+              });
+            } catch {
+              throw new SessionError(502, UNAVAILABLE, "upstream_response_construction_failed");
+            }
           },
         );
       } catch (error) {
         if (error instanceof SessionError) throw error;
-        throw new SessionError(502);
+        throw new SessionError(502, UNAVAILABLE, "upstream_network_error");
       }
     } catch (error) {
-      if (error instanceof SessionError) return failure(error.status, error.message);
+      if (error instanceof SessionError) {
+        if (error.status === 502 && error.reasonCode) log502(dependencies, error.reasonCode);
+        return failure(error.status, error.message);
+      }
       return failure(503);
     }
   };
