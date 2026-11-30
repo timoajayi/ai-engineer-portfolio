@@ -22,12 +22,22 @@ export type ChatEnvironment = {
 type Dependencies = {
   readEnvironment: () => ChatEnvironment;
   fetch: typeof fetch;
+  logFailure?: (event: ChatGatewayDiagnostic) => void;
   identityProvider?: TrustedVisitorIdentityProvider;
   now?: () => number; // integer UTC milliseconds, used only for assertion timestamps
   bodyTimeoutMs?: number;
   upstreamTimeoutMs?: number;
   totalTimeoutMs?: number;
 };
+export type ChatGatewayDiagnostic = Readonly<{
+  event: "chat_gateway_failure";
+  reason_code: "operator_access_denied" | "chat_disabled" | "chat_configuration_invalid" |
+    "chat_identity_provider_unavailable" | "chat_timeout_configuration_invalid" |
+    "chat_visitor_identity_unavailable" | "chat_unexpected_failure" |
+    "vercel_runtime_or_policy_unavailable" | "vercel_ingress_identity_unavailable" |
+    "upstream_http_unavailable";
+  upstream_status?: 429 | 503;
+}>;
 const BODY_LIMIT = 8192;
 const RESPONSE_LIMIT = 65536;
 const COOKIE_NAME = "__Host-portfolio-chat";
@@ -37,6 +47,26 @@ const UPSTREAM_FAILURE = "The AI assistant could not generate a response.";
 class GatewayError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
+export function logChatGatewayFailure(
+  reasonCode: ChatGatewayDiagnostic["reason_code"], upstreamStatus?: 429 | 503,
+  sink?: (event: ChatGatewayDiagnostic) => void,
+) {
+  const event: ChatGatewayDiagnostic = {
+    event: "chat_gateway_failure", reason_code: reasonCode,
+    ...(upstreamStatus === undefined ? {} : { upstream_status: upstreamStatus }),
+  };
+  try {
+    if (sink) sink(event);
+    else console.error(JSON.stringify(event));
+  } catch {
+    // Diagnostics must never change the response or request lifecycle.
+  }
+}
+
+function reportFailure(dependencies: Dependencies, reasonCode: ChatGatewayDiagnostic["reason_code"], upstreamStatus?: 429 | 503) {
+  logChatGatewayFailure(reasonCode, upstreamStatus, dependencies.logFailure);
+}
+
 function json(status: number, detail: string) {
   return Response.json({ detail }, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -208,17 +238,29 @@ export function createChatGateway(dependencies: Dependencies) {
     let config: ReturnType<typeof configuration> | undefined;
     try {
       const environment = dependencies.readEnvironment();
-      if (environment.CHAT_ENABLED !== "true") return json(503, UNAVAILABLE);
-      try { config = configuration(environment, dependencies); } catch { return json(503, UNAVAILABLE); }
+      if (environment.CHAT_ENABLED !== "true") {
+        reportFailure(dependencies, "chat_disabled");
+        return json(503, UNAVAILABLE);
+      }
+      try { config = configuration(environment, dependencies); } catch {
+        reportFailure(dependencies, "chat_configuration_invalid");
+        return json(503, UNAVAILABLE);
+      }
       // Only trusted composition can inject this provider. The real route has
       // none: enabling an environment flag cannot invent ingress provenance.
       const provider = dependencies.identityProvider;
-      if (!(provider instanceof TrustedVisitorIdentityProvider)) return json(503, UNAVAILABLE);
+      if (!(provider instanceof TrustedVisitorIdentityProvider)) {
+        reportFailure(dependencies, "chat_identity_provider_unavailable");
+        return json(503, UNAVAILABLE);
+      }
       const uploadMs = dependencies.bodyTimeoutMs ?? 5000;
       const upstreamMs = dependencies.upstreamTimeoutMs ?? 45000;
       const totalMs = dependencies.totalTimeoutMs ?? uploadMs + upstreamMs;
       if (![uploadMs, upstreamMs, totalMs].every((v) => Number.isInteger(v) && v > 0) ||
-        uploadMs > 5000 || upstreamMs > 45000 || totalMs > 50000) return json(503, UNAVAILABLE);
+        uploadMs > 5000 || upstreamMs > 45000 || totalMs > 50000) {
+        reportFailure(dependencies, "chat_timeout_configuration_invalid");
+        return json(503, UNAVAILABLE);
+      }
       const url = new URL(request.url);
       if (request.url.includes("?") || url.hash || url.pathname !== "/api/chat") return json(400, BAD_REQUEST);
       const site = request.headers.get("Sec-Fetch-Site"), mode = request.headers.get("Sec-Fetch-Mode"), dest = request.headers.get("Sec-Fetch-Dest");
@@ -246,7 +288,10 @@ export function createChatGateway(dependencies: Dependencies) {
           bodySHA256: createHash("sha256").update(bytes).digest("hex") });
         let identity;
         try { identity = await TrustedVisitorIdentityProvider.prototype.authorizedIdentity.call(provider, context, config.policy); }
-        catch { throw new GatewayError(503, UNAVAILABLE); }
+        catch {
+          reportFailure(dependencies, "chat_visitor_identity_unavailable");
+          throw new GatewayError(503, UNAVAILABLE);
+        }
         if (overallSignal.aborted || remaining() <= 0) throw failure();
         const assertion = config.signer.sign({ method: "POST", path: ASSERTION_PATH,
           sessionToken: session, body: bytes, visitorIP: identity.visitorIP });
@@ -260,6 +305,9 @@ export function createChatGateway(dependencies: Dependencies) {
                   "X-Portfolio-Session": session, "X-Portfolio-Gateway-Assertion": assertion },
                 body: bytes, signal, redirect: "manual", credentials: "omit", cache: "no-store",
               });
+              if (response.status === 429 || response.status === 503) {
+                reportFailure(dependencies, "upstream_http_unavailable", response.status);
+              }
               if (signal.aborted || response.status !== 200 || !isJson(response.headers) ||
                 ![null, "identity"].includes(response.headers.get("Content-Encoding"))) {
                 void response.body?.cancel().catch(() => {});
@@ -287,6 +335,7 @@ export function createChatGateway(dependencies: Dependencies) {
       });
     } catch (error) {
       if (error instanceof GatewayError) return json(error.status, error.message);
+      reportFailure(dependencies, "chat_unexpected_failure");
       return json(503, UNAVAILABLE);
     } finally { config?.signer.destroy(); }
   };

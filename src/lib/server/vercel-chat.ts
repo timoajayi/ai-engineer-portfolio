@@ -1,5 +1,5 @@
 import "server-only";
-import { createChatGateway } from "./chat-gateway";
+import { createChatGateway, logChatGatewayFailure } from "./chat-gateway";
 import { canonicalVisitorIP } from "./gateway-assertions";
 import { TrustedVisitorIdentityProvider, VisitorIdentityContext } from "./visitor-identity";
 
@@ -20,7 +20,12 @@ export function createVercelChatGateway(dependencies: Dependencies) {
     if (request.method !== "POST" || environment.CHAT_ENABLED !== "true") return unavailable(request);
     const runtime = dependencies.readRuntime();
     if (runtime.VERCEL !== "1" || runtime.VERCEL_ENV !== "production" || runtime.NODE_ENV !== "production" ||
-      environment.GATEWAY_INGRESS_POLICY !== VERCEL_INGRESS_POLICY) return unavailable(request);
+      environment.GATEWAY_INGRESS_POLICY !== VERCEL_INGRESS_POLICY) {
+      logChatGatewayFailure("vercel_runtime_or_policy_unavailable", undefined, dependencies.logFailure);
+      return Response.json({ detail: "The AI assistant is temporarily unavailable." }, {
+        status: 503, headers: { "Cache-Control": "no-store" },
+      });
+    }
     try {
       // Preserve the generic gateway's original ingress bounds, including the
       // transport headers that are about to be removed.
@@ -50,6 +55,7 @@ export function createVercelChatGateway(dependencies: Dependencies) {
       return createChatGateway({ ...dependencies, readEnvironment: () => environment,
         identityProvider: new VercelIdentity() })(new Request(request, { headers }));
     } catch {
+      logChatGatewayFailure("vercel_ingress_identity_unavailable", undefined, dependencies.logFailure);
       return Response.json({ detail: "The AI assistant is temporarily unavailable." }, {
         status: 503, headers: { "Cache-Control": "no-store" },
       });

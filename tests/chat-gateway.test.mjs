@@ -15,6 +15,9 @@ class FixtureProvider extends modules.identity.TrustedVisitorIdentityProvider {
       requestId: context.requestId, evidenceId: "offline-fixture-not-production" };
   }
 }
+class FailingProvider extends FixtureProvider {
+  async resolveEvidence() { throw new Error(`${TOKEN} ${SESSION}`); }
+}
 const TOKEN = "offline-server-token-" + "a".repeat(43);
 const MARKER = "private-upstream-error-marker";
 const environment = {
@@ -50,19 +53,22 @@ function streamRequest(stream, headers = {}, signal) {
 
 function harness(options = {}) {
   const calls = [];
+  const logs = [];
   const handle = gateway.createChatGateway({
-    readEnvironment: () => ({ ...environment, ...options.environment }),
+    readEnvironment: options.readEnvironment ?? (() => ({ ...environment, ...options.environment })),
+    logFailure: (event) => logs.push(event),
     fetch: async (...args) => {
       calls.push(args);
       if (options.fetch) return options.fetch(...args);
       return Response.json({ answer: "A tourism forecasting project." });
     },
-    identityProvider: new FixtureProvider(),
+    identityProvider: Object.hasOwn(options, "identityProvider") ? options.identityProvider : new FixtureProvider(),
     now: () => NOW,
     bodyTimeoutMs: 30,
     upstreamTimeoutMs: 30,
+    totalTimeoutMs: options.totalTimeoutMs,
   });
-  return { handle, calls };
+  return { handle, calls, logs };
 }
 
 async function check(response, status) {
@@ -80,6 +86,25 @@ test("disabled and malformed flags never read a body or call upstream", async ()
     const h = harness({ environment: { CHAT_ENABLED } });
     await check(await h.handle(request("invalid")), 503);
     assert.equal(h.calls.length, 0);
+  }
+});
+
+test("local 503 paths log static reason codes without request or secret data", async () => {
+  const cases = [
+    [{ environment: { CHAT_ENABLED: "false" } }, "chat_disabled"],
+    [{ environment: { AI_ASSISTANT_CHAT_TOKEN: undefined } }, "chat_configuration_invalid"],
+    [{ identityProvider: null }, "chat_identity_provider_unavailable"],
+    [{ totalTimeoutMs: 50001 }, "chat_timeout_configuration_invalid"],
+    [{ identityProvider: new FailingProvider() },
+      "chat_visitor_identity_unavailable"],
+    [{ readEnvironment: () => { throw new Error(`${TOKEN} ${SESSION}`); } }, "chat_unexpected_failure"],
+  ];
+  for (const [options, reasonCode] of cases) {
+    const h = harness(options);
+    await check(await h.handle(request()), 503);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: reasonCode }]);
+    assert.equal(h.calls.length, 0);
+    assert.doesNotMatch(JSON.stringify(h.logs), new RegExp(`${TOKEN}|${SESSION}|${environment.AI_ASSISTANT_BACKEND_URL}`));
   }
 });
 
@@ -325,6 +350,17 @@ test("redirects and unexpected statuses never forward upstream bodies or headers
       assert.equal(response.headers.get(name), null);
     }
     assert.equal(h.calls.length, 1);
+  }
+});
+
+test("upstream 429/503 responses are logged with source status only", async () => {
+  for (const status of [429, 503]) {
+    const h = harness({ fetch: () => new Response(`${TOKEN} ${SESSION} ${MARKER}`, { status }) });
+    await check(await h.handle(request()), 503);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_http_unavailable",
+      upstream_status: status }]);
+    assert.equal(h.calls.length, 1);
+    assert.doesNotMatch(JSON.stringify(h.logs), new RegExp(`${TOKEN}|${SESSION}|${MARKER}`));
   }
 });
 
