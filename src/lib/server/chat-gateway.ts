@@ -36,6 +36,8 @@ export type ChatGatewayDiagnostic = Readonly<{
     "chat_visitor_identity_unavailable" | "chat_unexpected_failure" |
     "vercel_runtime_or_policy_unavailable" | "vercel_ingress_identity_unavailable" |
     "upstream_http_unavailable";
+  subreason_code?: "request_headers_exceeded" | "trusted_identity_missing" |
+    "trusted_identity_invalid" | "ingress_request_processing_failed";
   upstream_status?: 429 | 503;
 }>;
 const BODY_LIMIT = 8192;
@@ -50,9 +52,11 @@ class GatewayError extends Error {
 export function logChatGatewayFailure(
   reasonCode: ChatGatewayDiagnostic["reason_code"], upstreamStatus?: 429 | 503,
   sink?: (event: ChatGatewayDiagnostic) => void,
+  subreasonCode?: ChatGatewayDiagnostic["subreason_code"],
 ) {
   const event: ChatGatewayDiagnostic = {
     event: "chat_gateway_failure", reason_code: reasonCode,
+    ...(subreasonCode === undefined ? {} : { subreason_code: subreasonCode }),
     ...(upstreamStatus === undefined ? {} : { upstream_status: upstreamStatus }),
   };
   try {

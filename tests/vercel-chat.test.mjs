@@ -53,20 +53,29 @@ test('Vercel runtime attestation cannot be provided by HTTP headers or previews/
     assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: expectedReason }]);
   }
 });
-test('missing invalid duplicate/list identity and spoofed conflicting aliases fail closed', async () => {
+test('missing and invalid trusted identities fail closed with static diagnostic subreasons', async () => {
   for (const value of ['', 'unknown', '192.0.2.42, 198.51.100.2', '::1%zone', '192.0.2.1:123', '01.2.3.4']) {
     const h = harness(); assert.equal((await h.handle(request({ 'x-vercel-forwarded-for': value }))).status, 503);
     assert.equal(h.calls.length, 0);
-    assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable' }]);
+    assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable',
+      subreason_code: 'trusted_identity_invalid' }]);
   }
   const missing = request(); missing.headers.delete('x-vercel-forwarded-for');
   const h = harness(); assert.equal((await h.handle(missing)).status, 503); assert.equal(h.calls.length, 0);
-  assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable' }]);
-  for (const name of ['x-forwarded-for','x-real-ip']) {
-    const h = harness(); assert.equal((await h.handle(request({ [name]: '198.51.100.99' }))).status, 503);
-    assert.equal(h.calls.length, 0);
-    assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable' }]);
+  assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable',
+    subreason_code: 'trusted_identity_missing' }]);
+});
+test('conflicting forwarding aliases are ignored and stripped before downstream processing', async () => {
+  const h = harness();
+  const result = await h.handle(request({ 'x-forwarded-for': '198.51.100.99', 'x-real-ip': '203.0.113.77',
+    forwarded: 'for=203.0.113.88' }));
+  assert.equal(result.status, 200); assert.equal(h.calls.length, 1);
+  const headers = new Headers(h.calls[0][1].headers);
+  for (const name of ['x-vercel-forwarded-for', 'x-forwarded-for', 'x-real-ip', 'forwarded']) {
+    assert.equal(headers.has(name), false);
   }
+  const payload = JSON.parse(Buffer.from(headers.get('x-portfolio-gateway-assertion').split('.')[1], 'base64url'));
+  assert.equal(payload.visitor_ip, '192.0.2.42');
 });
 test('IPv6 is canonicalized and unsupported browser identity/authorization remains rejected', async () => {
   const h = harness();
@@ -96,4 +105,6 @@ test('production adapter keeps origin, session, configuration and disabled guard
   const oversized = harness();
   assert.equal((await oversized.handle(request({ forwarded: 'x'.repeat(8192) }))).status, 503);
   assert.equal(oversized.calls.length, 0);
+  assert.deepEqual(oversized.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable',
+    subreason_code: 'request_headers_exceeded' }]);
 });
