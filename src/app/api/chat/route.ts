@@ -1,5 +1,5 @@
 import "server-only";
-import { rejectChatMethod } from "@/lib/server/chat-gateway";
+import { logChatGatewayFailure, rejectChatMethod } from "@/lib/server/chat-gateway";
 import { createVercelChatGateway } from "@/lib/server/vercel-chat";
 import { createOperatorTestAccess } from "@/lib/server/operator-test-access";
 
@@ -34,8 +34,11 @@ const chat = createVercelChatGateway({
     NODE_ENV: process.env.NODE_ENV }),
 });
 
-export const POST = async (request: Request) => operatorAccess.authorized(request)
-  ? chat(request) : operatorAccess.reject();
+export const POST = async (request: Request) => {
+  if (operatorAccess.authorized(request)) return chat(request);
+  logChatGatewayFailure("operator_access_denied");
+  return operatorAccess.reject();
+};
 
 export const GET = rejectChatMethod;
 export const HEAD = rejectChatMethod;

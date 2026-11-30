@@ -14,10 +14,12 @@ const environment = {
 };
 function harness(overrides = {}) {
   const calls = [];
-  const { POST } = loadGatewayModules({ process: { env: { ...environment, ...overrides } }, fetch: async (...args) => {
+  const logs = [];
+  const { POST } = loadGatewayModules({ process: { env: { ...environment, ...overrides } },
+    console: { error: (line) => logs.push(JSON.parse(line)) }, fetch: async (...args) => {
     calls.push(args); return Response.json({ answer: 'Offline answer.' });
   } }).load('src/app/api/chat/route.ts');
-  return { handle: POST, calls };
+  return { handle: POST, calls, logs };
 }
 function request(headers = {}) {
   return new Request(environment.APP_ORIGIN + '/api/chat', { method: 'POST',
@@ -37,23 +39,33 @@ test('actual production route signs only the dedicated Vercel ingress identity',
   assert.equal(payload.visitor_ip, '192.0.2.42'); assert.equal(payload.ip_source, 'vercel-direct-v1');
 });
 test('Vercel runtime attestation cannot be provided by HTTP headers or previews/local mode', async () => {
-  for (const overrides of [{ VERCEL: undefined }, { VERCEL: 'true' }, { VERCEL_ENV: 'preview' },
-    { NODE_ENV: 'development' }, { GATEWAY_INGRESS_POLICY: 'unapproved' }, { CHAT_ENABLED: undefined }]) {
+  for (const [overrides, expectedReason] of [
+    [{ VERCEL: undefined }, 'vercel_runtime_or_policy_unavailable'],
+    [{ VERCEL: 'true' }, 'vercel_runtime_or_policy_unavailable'],
+    [{ VERCEL_ENV: 'preview' }, 'vercel_runtime_or_policy_unavailable'],
+    [{ NODE_ENV: 'development' }, 'vercel_runtime_or_policy_unavailable'],
+    [{ GATEWAY_INGRESS_POLICY: 'unapproved' }, 'vercel_runtime_or_policy_unavailable'],
+    [{ CHAT_ENABLED: undefined }, 'chat_disabled'],
+  ]) {
     const h = harness(overrides);
     assert.equal((await h.handle(request({ vercel: '1', 'vercel-env': 'production' }))).status, 503);
     assert.equal(h.calls.length, 0);
+    assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: expectedReason }]);
   }
 });
 test('missing invalid duplicate/list identity and spoofed conflicting aliases fail closed', async () => {
   for (const value of ['', 'unknown', '192.0.2.42, 198.51.100.2', '::1%zone', '192.0.2.1:123', '01.2.3.4']) {
     const h = harness(); assert.equal((await h.handle(request({ 'x-vercel-forwarded-for': value }))).status, 503);
     assert.equal(h.calls.length, 0);
+    assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable' }]);
   }
   const missing = request(); missing.headers.delete('x-vercel-forwarded-for');
   const h = harness(); assert.equal((await h.handle(missing)).status, 503); assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable' }]);
   for (const name of ['x-forwarded-for','x-real-ip']) {
     const h = harness(); assert.equal((await h.handle(request({ [name]: '198.51.100.99' }))).status, 503);
     assert.equal(h.calls.length, 0);
+    assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable' }]);
   }
 });
 test('IPv6 is canonicalized and unsupported browser identity/authorization remains rejected', async () => {
@@ -66,6 +78,13 @@ test('IPv6 is canonicalized and unsupported browser identity/authorization remai
     const h = harness(); assert.equal((await h.handle(request({ [name]: 'spoofed' }))).status, 403);
     assert.equal(h.calls.length, 0);
   }
+});
+
+test('operator access rejection logs a local sanitized 503 reason code', async () => {
+  const h = harness({ OPERATOR_CHAT_ACCESS_MODE: 'invalid' });
+  assert.equal((await h.handle(request())).status, 503);
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'operator_access_denied' }]);
 });
 test('production adapter keeps origin, session, configuration and disabled guards', async () => {
   for (const headers of [{ Origin: 'https://other.example' }, { Cookie: '' }]) {
