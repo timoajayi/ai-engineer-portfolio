@@ -43,6 +43,19 @@ function request(body = { message: "What is BundesHost?" }, headers = {}) {
   });
 }
 
+async function requestAtHeaderBoundary(count, bytes) {
+  const base = request(); const headers = new Headers(base.headers);
+  let index = 0;
+  while ([...headers].length < count) headers.set(`x-boundary-${String(index++).padStart(2, "0")}`, "x");
+  const headerBytes = () => [...headers].reduce((sum, [name, value]) => sum + name.length + value.length, 0);
+  const paddingName = [...headers.keys()].filter(name => name.startsWith("x-boundary-")).at(-1);
+  assert.ok(paddingName);
+  headers.set(paddingName, headers.get(paddingName) + "x".repeat(bytes - headerBytes()));
+  assert.equal([...headers].length, count);
+  assert.equal(headerBytes(), bytes);
+  return new Request(base.url, { method: "POST", headers, body: await base.text() });
+}
+
 function streamRequest(stream, headers = {}, signal) {
   return new Request("https://portfolio.example.test/api/chat", {
     method: "POST",
@@ -115,6 +128,19 @@ test("every required missing security setting fails closed", async () => {
       await check(await h.handle(request()), 503);
       assert.equal(h.calls.length, 0);
     }
+  }
+});
+
+test("generic chat gateway applies the same bounded header count and byte limits", async () => {
+  assert.equal(gateway.MAX_CHAT_REQUEST_HEADER_COUNT, 64);
+  assert.equal(gateway.MAX_CHAT_REQUEST_HEADER_BYTES, 16384);
+  for (const [count, bytes, expectedStatus] of [
+    [63, 16383, 200], [64, 16384, 200], [65, 8192, 400], [40, 16385, 400],
+  ]) {
+    const h = harness();
+    const response = await h.handle(await requestAtHeaderBoundary(count, bytes));
+    assert.equal(response.status, expectedStatus, `${count} headers / ${bytes} bytes`);
+    assert.equal(h.calls.length, expectedStatus === 200 ? 1 : 0);
   }
 });
 

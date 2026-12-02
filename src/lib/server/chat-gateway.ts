@@ -36,10 +36,12 @@ export type ChatGatewayDiagnostic = Readonly<{
     "chat_visitor_identity_unavailable" | "chat_unexpected_failure" |
     "vercel_runtime_or_policy_unavailable" | "vercel_ingress_identity_unavailable" |
     "upstream_http_unavailable";
-  subreason_code?: "request_headers_exceeded" | "trusted_identity_missing" |
-    "trusted_identity_invalid" | "ingress_request_processing_failed";
+  subreason_code?: "request_header_count_exceeded" | "request_header_bytes_exceeded" |
+    "trusted_identity_missing" | "trusted_identity_invalid" | "ingress_request_processing_failed";
   upstream_status?: 429 | 503;
 }>;
+export const MAX_CHAT_REQUEST_HEADER_COUNT = 64;
+export const MAX_CHAT_REQUEST_HEADER_BYTES = 16384;
 const BODY_LIMIT = 8192;
 const RESPONSE_LIMIT = 65536;
 const COOKIE_NAME = "__Host-portfolio-chat";
@@ -149,7 +151,7 @@ function sessionCookie(headers: Headers, config: ReturnType<typeof configuration
 function requestHeaders(request: Request) {
   let size = 0, count = 0;
   for (const [name, value] of request.headers) { size += name.length + value.length; count++; }
-  if (size > 8192 || count > 32) throw new GatewayError(400, BAD_REQUEST);
+  if (size > MAX_CHAT_REQUEST_HEADER_BYTES || count > MAX_CHAT_REQUEST_HEADER_COUNT) throw new GatewayError(400, BAD_REQUEST);
   for (const name of ["authorization", "proxy-authorization", "x-portfolio-session", "x-portfolio-gateway-assertion",
     "x-forwarded-for", "x-real-ip", "cf-connecting-ip", "forwarded", "x-portfolio-client-ip", "x-user-id", "x-credential-id"]) {
     if (request.headers.has(name)) throw new GatewayError(403, "Request not permitted.");

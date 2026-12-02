@@ -28,6 +28,18 @@ function request(headers = {}) {
       'x-vercel-forwarded-for': '192.0.2.42', 'x-forwarded-for': '192.0.2.42', 'x-real-ip': '192.0.2.42', ...headers },
     body: JSON.stringify({ message: 'BundesHost?' }) });
 }
+async function requestAtHeaderBoundary(count, bytes) {
+  const base = request(); const headers = new Headers(base.headers);
+  let index = 0;
+  while ([...headers].length < count) headers.set(`x-boundary-${String(index++).padStart(2, '0')}`, 'x');
+  const headerBytes = () => [...headers].reduce((sum, [name, value]) => sum + name.length + value.length, 0);
+  const paddingName = [...headers.keys()].filter(name => name.startsWith('x-boundary-')).at(-1);
+  assert.ok(paddingName);
+  headers.set(paddingName, headers.get(paddingName) + 'x'.repeat(bytes - headerBytes()));
+  assert.equal([...headers].length, count);
+  assert.equal(headerBytes(), bytes);
+  return new Request(base.url, { method: 'POST', headers, body: await base.text() });
+}
 test('actual production route signs only the dedicated Vercel ingress identity', async () => {
   const h = harness(); const result = await h.handle(request());
   assert.equal(result.status, 200); assert.equal(h.calls.length, 1);
@@ -102,9 +114,23 @@ test('production adapter keeps origin, session, configuration and disabled guard
   for (const key of ['AI_ASSISTANT_CHAT_TOKEN','GATEWAY_ASSERTION_KEY','APP_ORIGIN']) {
     const h = harness({ [key]: undefined }); assert.equal((await h.handle(request())).status, 503); assert.equal(h.calls.length, 0);
   }
-  const oversized = harness();
-  assert.equal((await oversized.handle(request({ forwarded: 'x'.repeat(8192) }))).status, 503);
-  assert.equal(oversized.calls.length, 0);
-  assert.deepEqual(oversized.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable',
-    subreason_code: 'request_headers_exceeded' }]);
+});
+
+test('Vercel adapter enforces bounded header count and byte limits with distinct value-free reasons', async () => {
+  const cases = [
+    [64, 8192, 200, undefined],
+    [65, 8192, 503, 'request_header_count_exceeded'],
+    [40, 16384, 200, undefined],
+    [40, 16385, 503, 'request_header_bytes_exceeded'],
+  ];
+  for (const [count, bytes, status, subreason] of cases) {
+    const h = harness(); const response = await h.handle(await requestAtHeaderBoundary(count, bytes));
+    assert.equal(response.status, status);
+    assert.equal(h.calls.length, status === 200 ? 1 : 0);
+    if (subreason) {
+      assert.deepEqual(h.logs, [{ event: 'chat_gateway_failure', reason_code: 'vercel_ingress_identity_unavailable',
+        subreason_code: subreason }]);
+      assert.doesNotMatch(JSON.stringify(h.logs), /192\.0\.2\.42|x-boundary|x-vercel-forwarded-for|Cookie|Bearer/i);
+    } else assert.deepEqual(h.logs, []);
+  }
 });

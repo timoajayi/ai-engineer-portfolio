@@ -1,5 +1,8 @@
 import "server-only";
-import { createChatGateway, logChatGatewayFailure } from "./chat-gateway";
+import {
+  createChatGateway, logChatGatewayFailure,
+  MAX_CHAT_REQUEST_HEADER_BYTES, MAX_CHAT_REQUEST_HEADER_COUNT,
+} from "./chat-gateway";
 import { canonicalVisitorIP } from "./gateway-assertions";
 import { TrustedVisitorIdentityProvider, VisitorIdentityContext } from "./visitor-identity";
 
@@ -31,8 +34,12 @@ export function createVercelChatGateway(dependencies: Dependencies) {
       // transport headers that are about to be removed.
       let bytes = 0, count = 0;
       for (const [name, value] of request.headers) { bytes += name.length + value.length; count++; }
-      if (bytes > 8192 || count > 32) {
-        logIngressFailure("request_headers_exceeded", dependencies);
+      if (count > MAX_CHAT_REQUEST_HEADER_COUNT) {
+        logIngressFailure("request_header_count_exceeded", dependencies);
+        return unavailableResponse();
+      }
+      if (bytes > MAX_CHAT_REQUEST_HEADER_BYTES) {
+        logIngressFailure("request_header_bytes_exceeded", dependencies);
         return unavailableResponse();
       }
       const raw = request.headers.get("x-vercel-forwarded-for");
