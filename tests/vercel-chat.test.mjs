@@ -46,7 +46,7 @@ test('actual production route signs only the dedicated Vercel ingress identity',
   const [url, init] = h.calls[0];
   assert.equal(new URL(url).pathname, '/internal/session-chat');
   const headers = new Headers(init.headers);
-  assert.deepEqual([...headers.keys()].sort(), ['authorization','content-type','x-portfolio-gateway-assertion','x-portfolio-session']);
+  assert.deepEqual([...headers.keys()].sort(), ['accept-encoding','authorization','content-type','x-portfolio-gateway-assertion','x-portfolio-session']);
   const payload = JSON.parse(Buffer.from(headers.get('x-portfolio-gateway-assertion').split('.')[1], 'base64url'));
   assert.equal(payload.visitor_ip, '192.0.2.42'); assert.equal(payload.ip_source, 'vercel-direct-v1');
 });

@@ -269,7 +269,8 @@ test("valid request forwards only reconstructed message and server credentials",
   assert.deepEqual(JSON.parse(init.body), { message: "BundesHost?" });
   const headers = new Headers(init.headers);
   assert.equal(headers.get("Authorization"), `Bearer ${TOKEN}`);
-  assert.deepEqual([...headers.keys()].sort(), ["authorization", "content-type", "x-portfolio-gateway-assertion", "x-portfolio-session"]);
+  assert.equal(headers.get("Accept-Encoding"), "identity");
+  assert.deepEqual([...headers.keys()].sort(), ["accept-encoding", "authorization", "content-type", "x-portfolio-gateway-assertion", "x-portfolio-session"]);
 });
 
 test("declared oversized and malformed body lengths are rejected", async () => {
@@ -372,6 +373,9 @@ test("redirects and unexpected statuses never forward upstream bodies or headers
     }) });
     const response = await h.handle(request());
     await check(response, status === 429 || status === 503 ? 503 : status === 504 ? 504 : 502);
+    if (status !== 429 && status !== 503 && status !== 504) {
+      assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_status_unexpected" }]);
+    }
     for (const name of ["Location", "WWW-Authenticate", "Set-Cookie", "X-Internal", "Retry-After", "Access-Control-Allow-Origin"]) {
       assert.equal(response.headers.get(name), null);
     }
@@ -390,14 +394,24 @@ test("upstream 429/503 responses are logged with source status only", async () =
   }
 });
 
-test("invalid upstream content, JSON and answer shapes are sanitized", async () => {
+test("invalid upstream body and answer schema produce distinct sanitized diagnostics", async () => {
   for (const body of ["not JSON", "null", "[]", "{}", '{"answer":42}', '{"answer":""}', '{"answer":"  \\n "}']) {
     const h = harness({ fetch: () => new Response(body, { headers: { "Content-Type": "application/json" } }) });
     await check(await h.handle(request()), 502);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code:
+      ["not JSON", "null", "[]"].includes(body) ? "upstream_response_body_invalid" : "upstream_answer_schema_invalid" }]);
     assert.equal(h.calls.length, 1);
   }
   const h = harness({ fetch: () => new Response(MARKER, { headers: { "Content-Type": "text/html" } }) });
   await check(await h.handle(request()), 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_response_headers_invalid" }]);
+  for (const encoding of ["gzip", "br", "zstd"]) {
+    const h = harness({ fetch: () => new Response('{"answer":"Safe answer."}', {
+      headers: { "Content-Type": "application/json", "Content-Encoding": encoding },
+    }) });
+    await check(await h.handle(request()), 502);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_response_headers_invalid" }]);
+  }
 });
 
 test("upstream response size is bounded for declared and streamed bodies", async () => {
@@ -408,6 +422,7 @@ test("upstream response size is bounded for declared and streamed bodies", async
       cancel() { cancelled = true; },
     }), { headers: { "Content-Type": "application/json", ...(declared ? { "Content-Length": "65537" } : {}) } }) });
     await check(await h.handle(request()), 502);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_response_body_invalid" }]);
     assert.equal(cancelled, true);
     assert.equal(h.calls.length, 1);
   }
@@ -428,15 +443,18 @@ test("upstream byte boundary accepts split UTF-8 and sanitizes broken streams", 
     start(controller) { controller.error(new Error(MARKER)); },
   }), { headers: { "Content-Type": "application/json" } }) });
   await check(await broken.handle(request()), 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(broken.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_response_body_invalid" }]);
   const badUtf8 = harness({ fetch: () => new Response(new Uint8Array([0xff]), {
     headers: { "Content-Type": "application/json" },
   }) });
   await check(await badUtf8.handle(request()), 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(badUtf8.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_response_body_invalid" }]);
 });
 
 test("network/provider exceptions do not expose internal errors or retry", async () => {
   const h = harness({ fetch: () => { throw new Error(`${MARKER} ${TOKEN} ${environment.AI_ASSISTANT_BACKEND_URL}`); } });
   await check(await h.handle(request()), 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_transport_or_processing_failed" }]);
   assert.equal(h.calls.length, 1);
 });
 
@@ -446,8 +464,25 @@ test("unexpected upstream metadata is rejected, no upstream headers returned", a
   }) });
   const response = await h.handle(request());
   await check(response, 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_answer_schema_invalid" }]);
   assert.equal(response.headers.get("Set-Cookie"), null);
   assert.equal(response.headers.get("X-Internal"), null);
+});
+
+test("answer secret screening emits a value-free diagnostic", async () => {
+  const h = harness({ fetch: () => Response.json({ answer: `safe ${SESSION}` }) });
+  await check(await h.handle(request()), 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure",
+    reason_code: "upstream_answer_sensitive_content_rejected" }]);
+  assert.doesNotMatch(JSON.stringify(h.logs), new RegExp(`${TOKEN}|${SESSION}|${environment.AI_ASSISTANT_BACKEND_URL}`));
+});
+
+test("upstream response processing exceptions log only a static diagnostic", async () => {
+  const h = harness({ fetch: () => ({ status: 200, headers: new Headers({ "Content-Type": "application/json" }),
+    get body() { throw new Error(`${MARKER} ${TOKEN} ${SESSION}`); } }) });
+  await check(await h.handle(request()), 502);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.logs)), [{ event: "chat_gateway_failure", reason_code: "upstream_transport_or_processing_failed" }]);
+  assert.doesNotMatch(JSON.stringify(h.logs), new RegExp(`${TOKEN}|${SESSION}|${MARKER}|192\\.0\\.2\\.42`));
 });
 
 test("actual route wiring defaults disabled and controls all non-POST methods", async () => {
