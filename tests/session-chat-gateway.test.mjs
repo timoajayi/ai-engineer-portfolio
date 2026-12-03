@@ -188,7 +188,7 @@ test("exact backend contract signs and sends the SAME UTF-8 buffer", async () =>
   assert.equal(header.kid, environment.GATEWAY_ASSERTION_KEY_ID); assert.equal(header.typ, "portfolio-gateway-assertion-v1");
   assert.equal(payload.exp - payload.iat, 30); assert.equal(payload.iat, fixture.now);
   assert.equal(headers.get("Authorization"), `Bearer ${TOKEN}`); assert.equal(headers.get("X-Portfolio-Session"), SESSION);
-  assert.deepEqual([...headers.keys()].sort(), ["authorization", "content-type", "x-portfolio-gateway-assertion", "x-portfolio-session"]);
+  assert.deepEqual([...headers.keys()].sort(), ["accept-encoding", "authorization", "content-type", "x-portfolio-gateway-assertion", "x-portfolio-session"]);
   assert.equal(init.redirect, "manual"); assert.equal(init.credentials, "omit"); assert.equal(init.cache, "no-store");
   assert.equal(h.provider.calls[0].sessionSHA256, payload.session_sha256);
   assert.equal(h.provider.calls[0].bodySHA256, payload.body_sha256);
