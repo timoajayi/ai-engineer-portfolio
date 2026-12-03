@@ -35,7 +35,10 @@ export type ChatGatewayDiagnostic = Readonly<{
     "chat_identity_provider_unavailable" | "chat_timeout_configuration_invalid" |
     "chat_visitor_identity_unavailable" | "chat_unexpected_failure" |
     "vercel_runtime_or_policy_unavailable" | "vercel_ingress_identity_unavailable" |
-    "upstream_http_unavailable";
+    "upstream_http_unavailable" | "upstream_status_unexpected" |
+    "upstream_response_headers_invalid" | "upstream_response_body_invalid" |
+    "upstream_answer_schema_invalid" | "upstream_answer_sensitive_content_rejected" |
+    "upstream_transport_or_processing_failed";
   subreason_code?: "request_header_count_exceeded" | "request_header_bytes_exceeded" |
     "trusted_identity_missing" | "trusted_identity_invalid" | "ingress_request_processing_failed";
   upstream_status?: 429 | 503;
@@ -308,26 +311,49 @@ export function createChatGateway(dependencies: Dependencies) {
             new GatewayError(504, UPSTREAM_FAILURE), async (signal) => {
               const response = await dependencies.fetch(config.endpoint, {
                 method: "POST", headers: { "Authorization": `Bearer ${config.token}`, "Content-Type": "application/json",
-                  "X-Portfolio-Session": session, "X-Portfolio-Gateway-Assertion": assertion },
+                  "Accept-Encoding": "identity", "X-Portfolio-Session": session,
+                  "X-Portfolio-Gateway-Assertion": assertion },
                 body: bytes, signal, redirect: "manual", credentials: "omit", cache: "no-store",
               });
               if (response.status === 429 || response.status === 503) {
                 reportFailure(dependencies, "upstream_http_unavailable", response.status);
               }
-              if (signal.aborted || response.status !== 200 || !isJson(response.headers) ||
-                ![null, "identity"].includes(response.headers.get("Content-Encoding"))) {
+              if (signal.aborted || response.status !== 200) {
                 void response.body?.cancel().catch(() => {});
                 const status = signal.aborted || response.status === 504 ? 504 : [429, 503].includes(response.status) ? 503 : 502;
+                if (status === 502) reportFailure(dependencies, "upstream_status_unexpected");
                 throw new GatewayError(status, UPSTREAM_FAILURE);
               }
-              const result = await readJson(response.body, response.headers, RESPONSE_LIMIT, signal,
-                new GatewayError(502, UPSTREAM_FAILURE), new GatewayError(502, UPSTREAM_FAILURE));
+              if (!isJson(response.headers) || ![null, "identity"].includes(response.headers.get("Content-Encoding"))) {
+                void response.body?.cancel().catch(() => {});
+                reportFailure(dependencies, "upstream_response_headers_invalid");
+                throw new GatewayError(502, UPSTREAM_FAILURE);
+              }
+              let result: Record<string, unknown>;
+              try {
+                result = await readJson(response.body, response.headers, RESPONSE_LIMIT, signal,
+                  new GatewayError(502, UPSTREAM_FAILURE), new GatewayError(502, UPSTREAM_FAILURE));
+              } catch (error) {
+                if (error instanceof GatewayError && error.status === 502) {
+                  reportFailure(dependencies, signal.aborted
+                    ? "upstream_transport_or_processing_failed" : "upstream_response_body_invalid");
+                }
+                throw error;
+              }
               if (Object.keys(result).length !== 1 || typeof result.answer !== "string" || !result.answer.trim() ||
-                Buffer.from(result.answer, "utf8").toString("utf8") !== result.answer || signal.aborted || overallSignal.aborted) {
+                Buffer.from(result.answer, "utf8").toString("utf8") !== result.answer) {
+                reportFailure(dependencies, "upstream_answer_schema_invalid");
+                throw new GatewayError(502, UPSTREAM_FAILURE);
+              }
+              if (signal.aborted || overallSignal.aborted) {
+                reportFailure(dependencies, "upstream_transport_or_processing_failed");
                 throw new GatewayError(502, UPSTREAM_FAILURE);
               }
               for (const secret of [session, config.token, config.encodedKey, assertion, environment.AI_ASSISTANT_BACKEND_TOKEN]) {
-                if (typeof secret === "string" && secret.length && result.answer.includes(secret)) throw new GatewayError(502, UPSTREAM_FAILURE);
+                if (typeof secret === "string" && secret.length && result.answer.includes(secret)) {
+                  reportFailure(dependencies, "upstream_answer_sensitive_content_rejected");
+                  throw new GatewayError(502, UPSTREAM_FAILURE);
+                }
               }
               if (remaining() <= 0) throw new GatewayError(504, UPSTREAM_FAILURE);
               const browserResponse = Response.json({ answer: result.answer }, { headers: { "Cache-Control": "no-store" } });
@@ -336,6 +362,7 @@ export function createChatGateway(dependencies: Dependencies) {
             });
         } catch (error) {
           if (error instanceof GatewayError) throw error;
+          reportFailure(dependencies, "upstream_transport_or_processing_failed");
           throw new GatewayError(502, UPSTREAM_FAILURE);
         }
       });
