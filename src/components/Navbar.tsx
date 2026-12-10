@@ -58,27 +58,6 @@ export default function Navbar() {
               Contact
             </a>
 
-            <div className="flex items-center gap-3 border-l border-zinc-800 pl-8">
-              <span className="text-zinc-400">CV</span>
-
-              <a
-                href="/Timothy-Ajayi-CV-English.pdf"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="transition-colors hover:text-white"
-              >
-                English ↗
-              </a>
-
-              <a
-                href="/Timothy-Ajayi-Lebenslauf-Deutsch.pdf"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="transition-colors hover:text-white"
-              >
-                Deutsch ↗
-              </a>
-            </div>
           </div>
 
           {/* Mobile menu button */}
@@ -142,33 +121,6 @@ export default function Navbar() {
               </a>
             </div>
 
-            <div className="mt-4 border-t border-zinc-800 pt-4">
-              <p className="mb-3 text-xs uppercase tracking-[0.2em] text-zinc-400">
-                Curriculum Vitae
-              </p>
-
-              <div className="flex gap-5 text-sm">
-                <a
-                  href="/Timothy-Ajayi-CV-English.pdf"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={closeMenu}
-                  className="text-zinc-300 transition-colors hover:text-white"
-                >
-                  English ↗
-                </a>
-
-                <a
-                  href="/Timothy-Ajayi-Lebenslauf-Deutsch.pdf"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={closeMenu}
-                  className="text-zinc-300 transition-colors hover:text-white"
-                >
-                  Deutsch ↗
-                </a>
-              </div>
-            </div>
           </div>
         )}
       </nav>

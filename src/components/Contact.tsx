@@ -22,12 +22,16 @@ export default function Contact() {
               software.
             </p>
 
+            <p className="mt-6 max-w-2xl text-base leading-7 text-zinc-300">
+              My CV is available in English and German upon request.
+            </p>
+
             <div className="mt-10 flex flex-wrap gap-4">
               <a
                 href="mailto:tajayi669@yahoo.com"
                 className="rounded-full bg-cyan-400 px-6 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-cyan-300"
               >
-                Get in touch
+                Request my CV
               </a>
 
               <a
