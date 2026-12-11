@@ -43,3 +43,7 @@ next-env.d.ts
 
 # PyCharm
 .idea/
+
+# CV
+/public/Timothy-Ajayi-CV-English.pdf
+/public/Timothy-Ajayi-Lebenslauf-Deutsch.pdf

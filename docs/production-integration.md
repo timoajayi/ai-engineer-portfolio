@@ -1,17 +1,22 @@
-# Stage 1: Vercel / Render integration (offline verified only)
+# Vercel / Render production integration
 
-Public chat remains disabled by default. This change supplies production composition;
-no real environment, deployment, service, database schema or activation flag was changed.
+The frontend is deployed on Vercel and the FastAPI assistant is hosted separately
+on Render. A real assistant response was confirmed on 2026-12-10; the homepage and
+project routes were checked again on 2026-12-11. These are point-in-time checks.
+They do not establish current runtime configuration or ongoing availability.
+Historical Phase 6 implementation notes elsewhere in the repository describe the
+state at their respective checkpoints.
 
 ## Vercel identity
 
 `src/app/api/chat/route.ts` uses `vercel-chat.ts` only inside Vercel's production
 Node runtime. It requires the platform's server-side runtime markers and the fixed
 `vercel-direct-v1` ingress policy. HTTP headers cannot supply runtime attestation.
-Only `x-vercel-forwarded-for` supplies identity. Missing, malformed, duplicate/list
-values or conflicting `x-forwarded-for`/`x-real-ip` aliases fail closed. IPv6 uses
-the existing canonicalization. Forwarded metadata is removed before the generic
-chat gateway; it is never forwarded to Render or used as a fallback.
+Only `x-vercel-forwarded-for` supplies identity, and it must be one canonical IP
+address. Missing or malformed values fail closed. `x-forwarded-for`, `x-real-ip`
+and other forwarding aliases are not identity fallbacks; forwarding metadata is
+removed before the generic chat gateway and is not forwarded to Render. IPv6 uses
+the existing canonicalization.
 
 This relies on Vercel's documented overwritten ingress headers inside a Vercel
 Function, not the header name alone: [Vercel request headers](https://vercel.com/docs/headers/request-headers).
@@ -38,13 +43,16 @@ fixed ingress policy must match Render's composition. Chat and issuance bearer
 credentials remain distinct, server-only, and map to their existing backend scopes.
 See the backend's `docs/production-integration.md` for its configuration names.
 
-## Activation prerequisites and limits of verification
+## Operational limits and verification boundaries
 
-Keep both public flags disabled until separately authorized. Confirm the actual
-Vercel header overwrite/provenance behavior with spoofed inputs, approved HTTPS
-origin, Render transport headers, clock/key windows, scoped credential mapping,
-Turnstile hostname/action, and persistent ledger schema/kill switches/quotas.
-No proxy/header may become a replacement for the signed visitor assertion.
+Source defaults fail closed, but this document does not record production flag
+values. A successful response proves the flow worked for that request, not that
+all ingress-spoofing cases or operational controls have been independently
+verified. Before changing the Vercel proxy/ingress configuration, credentials,
+Turnstile settings, or backend ledger and emergency controls, verify those settings
+through the hosting dashboards and approved operational procedures. Do not treat
+browser-supplied forwarding headers as identity or as a replacement for the
+signed visitor assertion.
 
 The backend pins the configured gateway authority, verifies scoped auth and the
 assertion, consumes durable replay, then delegates identity only to that approved
@@ -54,8 +62,22 @@ policy and never used as browser identity. Other forbidden identity headers are
 still rejected. HTTPS/TLS, body/response bounds, session verification, deadlines,
 no retries, budgets and legacy production denial remain intact.
 
-Offline checks: `npm test`, `npm run lint`, local TypeScript, and
-`node tests/production-integration.mjs --backend /path/to/backend`. The last command
-runs actual Node/Render composition with synthetic runtime metadata, credentials,
-mocked verification/Gemini and disposable SQLite. It does not prove hosting behavior
-or authorize activation. No production images or deployments were built/tested.
+## Verification status
+
+Recorded frontend checks on 2026-12-10: `npm test` (120 tests),
+`npm run lint`, `npx tsc --noEmit`, and the offline cross-stack regression passed.
+An isolated production build of the deployed source completed successfully with
+the Webpack builder. Vercel deployment and the production routes were separately
+verified. A real assistant response was confirmed on 2026-12-10. No current live
+configuration values are documented here.
+
+The offline cross-stack test uses synthetic credentials, mocked verification and
+provider calls, and disposable test storage. It validates composition, not live
+Vercel/Render configuration. Production readiness still depends on operational
+controls outside the source tree, including correct secret scopes, durable ledger
+health/backups, monitoring, emergency controls, clock behavior, and verification
+of trusted ingress after any hosting or proxy change. Do not infer the state of
+those controls from a successful smoke test.
+
+For source-level gateway contracts and test commands, see
+[session-chat gateway](session-chat-gateway.md) and [test instructions](../tests/README.md).

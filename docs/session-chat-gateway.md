@@ -1,7 +1,6 @@
-# Disabled secure Next.js session-chat gateway
+# Secure Next.js session-chat gateway
 
-Public chat and session issuance remain disabled by default. The chatbot UI now
-uses only the same-origin session and chat gateways. A compact verification widget
+The chatbot UI uses only the same-origin session and chat gateways. A compact verification widget
 provides a single-use proof; issuance sets the HttpOnly cookie without exposing its
 token to JavaScript. Send, Enter and suggestions share this flow, with no automatic
 retries. Closing clears unused proof; New chat keeps the existing session. Missing
@@ -9,12 +8,12 @@ or rejected sessions require verification again. No legacy destination is used.
 
 ## Verified backend contract
 
-The backend implements `/internal/session-chat` in an outer, disabled ASGI adapter,
-not a FastAPI/OpenAPI route. Exact `SESSION_CHAT_HTTP_ENABLED=true` is necessary
-but insufficient there: startup also needs trusted pipeline/resolver composition.
-Stage 1 now supplies narrowly scoped Vercel/Render production composition; see
-[production integration](production-integration.md). It remains unverified on the
-actual hosting platforms. The backend's current
+The backend implements `/internal/session-chat` in an outer ASGI adapter,
+not a FastAPI/OpenAPI route. Its enablement and startup composition are controlled
+by the backend deployment. The frontend's production identity and gateway
+composition is described in [production integration](production-integration.md).
+A real response was confirmed in production on 2026-12-10; that point-in-time
+smoke test does not establish current configuration or ongoing availability. The backend's
 production policy denies legacy `/chat`; authenticated legacy access is limited to
 explicit isolated staging and cannot coexist with session HTTP enablement.
 
@@ -43,7 +42,7 @@ file is read or changed during implementation/testing.
 
 | Setting | Contract |
 | --- | --- |
-| `CHAT_ENABLED` | Only exact `true` opts in; leave absent/false. |
+| `CHAT_ENABLED` | Only exact `true` opts in; the runtime value is deployment configuration and is not recorded here. |
 | `APP_ORIGIN` | Explicit HTTPS browser origin; no paths, credentials or wildcards. |
 | `AI_ASSISTANT_BACKEND_URL` | Backend origin only; HTTPS except explicit loopback HTTP for local server testing. |
 | `AI_ASSISTANT_CHAT_TOKEN` | Dedicated URL-safe 43–256-character backend `SESSION_CHAT_AUTH_TOKEN`. Required; no fallback. |
@@ -71,10 +70,10 @@ reuse fail closed. Backend scoped configuration independently rejects equal
 credentials. Operators must also keep signing keys separate from legacy staging,
 IP-rate HMAC and Gemini secrets, even when those values are not known here.
 
-The production route now supplies identity only under the fixed Vercel production
+The production route supplies identity only under the fixed Vercel production
 policy described in `production-integration.md`. Flags and keys alone are still
 insufficient outside that platform runtime. No environment selector can select a
-test identity. Public flags remain disabled and hosting verification is pending.
+test identity.
 
 ## Browser and session boundary
 
@@ -89,7 +88,7 @@ trailers, ambiguous Content-Length, duplicate decoded JSON keys, unknown/nested
 fields, malformed UTF-8/BOM and lone surrogates are rejected. Message validation
 retains Python-compatible whitespace trimming and counts Unicode codepoints before
 trimming, with a maximum of 1,000. Raw upload is capped at 8,192 bytes and headers
-at 32 entries/8,192 combined characters; body limits are enforced while streaming,
+at 64 entries/16,384 combined name-and-value bytes; body limits are enforced while streaming,
 not solely by Content-Length. Declared byte lengths must match actual bytes.
 
 Browser Authorization, internal session/assertion headers and recognizable forwarded
@@ -196,17 +195,10 @@ Existing shared assertion vectors remain unchanged. No dependencies are installe
 
 The UI integration and local cross-stack tests are documented in `tests/README.md`.
 The synthetic identity resolver lives only in test helpers and cannot be selected
-by production configuration. `ProjectCard.tsx`, issuance/cookie policy, actual
-configuration, backend source, operational databases and both .codex directories
-remain untouched. Pending deployment requirements: approved ingress evidence on
-both sides, scoped credentials, real HTTP/proxy behavior, storage/clock lifecycle
-and separately authorized production integration testing. A controlled local live
-test has already succeeded through HTTPS on localhost:3443, Next.js on
-127.0.0.1:3000, and FastAPI on 127.0.0.1:8001, returning a RAG/Gemini answer about
-BundesHost after Cloudflare verification and session issuance. The backend's
-committed local launcher supplies loopback-only composition; it does not prove
-production visitor identity. Public enablement is not part of this work.
-
-The latest isolated offline production build (Webpack) failed on Geist/Geist Mono
-Google Fonts downloads. It is not a passing production build. Font loading is
-unchanged; production build and deployment readiness remain unverified.
+by production configuration. A controlled local live test previously succeeded
+through HTTPS and returned a RAG/Gemini answer; a real production response was
+later confirmed on 2026-12-10. Neither observation substitutes for ongoing
+operational monitoring. The latest recorded frontend checks are summarized in
+[production integration](production-integration.md). The default local Turbopack
+build path remains unverified in the restricted local environment; the isolated
+Webpack production build and Vercel deployment succeeded.

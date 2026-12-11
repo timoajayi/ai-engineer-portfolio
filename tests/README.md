@@ -28,9 +28,10 @@ loads .env, accesses SQLite, or calls a provider. Test fixtures contain public
 synthetic keys only; never deploy them.
 
 These tests establish local enforcement and cross-language compatibility, not
-production ingress trust, live provider behavior or frontend/backend deployment
-isolation. The real chat route has no identity provider and remains unavailable.
-See `docs/session-chat-gateway.md` for the current contract and outstanding work.
+ongoing production availability or provider behavior. Production deployment and
+one real assistant response were separately confirmed on 2026-12-10; that smoke
+test is not repeated by this suite. See `docs/session-chat-gateway.md` for the
+current contract and deployment-dependent limits.
 
 ## Complete local security integration
 
@@ -61,9 +62,9 @@ rejections must leave the mocked provider invocation count unchanged.
 
 `assistant-client.test.mjs` additionally checks browser request mapping, sanitized
 failures, no retries and rejection of unexpected token-bearing response JSON.
-No test identity provider is exported by a production route, and no activation flag
-is enabled. These tests establish local behavior only, not production ingress trust,
-real provider availability, hosting isolation or production readiness.
+No test identity provider is exported by a production route, and the test suite
+does not enable public activation flags. These tests establish local behavior only. They do not prove current
+production configuration, ongoing provider availability, or hosting isolation.
 
 
 ## Local live evidence versus automated checks
@@ -76,13 +77,15 @@ secure FastAPI on 127.0.0.1:8001 (backend commit
 tests above: those use mocked provider transports and disposable SQLite, and
 must never contact Cloudflare or Gemini. No live test is run by `npm test`.
 
-Local success does not approve production IP provenance or hosting. The ordinary
-Next.js chat route has no production identity provider and remains fail closed.
-Only the separate backend launcher supplies the reviewed loopback development
-composition. Private certificates, credentials, environment files, cookies, logs
-and operational state must never be staged.
+The production deployment later received a successful assistant response on
+2026-12-10. This historical local test does not prove ongoing production IP
+provenance or hosting behavior. The separate backend launcher supplies only the
+reviewed loopback development composition. Private certificates, credentials,
+environment files, cookies, logs and operational state must never be staged.
 
-The last isolated production build used Webpack with networking blocked and failed
-while fetching Geist and Geist Mono via the existing Google Fonts loader. Do not
-report production-build validation as passed. Font-loading code remains unchanged;
-a successful authorized production build and deployment checks are outstanding.
+An isolated production build of the deployed source later succeeded using the
+Webpack builder, including TypeScript checking and static generation. The default
+local Turbopack build path was not verified in the restricted environment. Vercel
+deployment and the site routes were checked separately; see the frontend
+[production integration notes](../docs/production-integration.md). Repeat checks
+after source changes.

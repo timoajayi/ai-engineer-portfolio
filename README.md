@@ -1,6 +1,6 @@
 # AI Engineer Portfolio
 
-Current security integration: [Stage 1 Vercel / Render composition](docs/production-integration.md) is implemented and offline tested; public activation and hosting verification remain pending. Older phase reports below describe their historical state.
+Current deployment and verification status is summarized in [Current Status](#current-status). Phase reports retained later in this README are historical implementation snapshots; their status statements may have been superseded by later deployment and verification.
 
 A modern AI Engineer portfolio built with **Next.js, React, TypeScript, and Tailwind CSS**, designed to present my machine learning, LLM, agentic AI, and MLOps work through structured technical case studies.
 
@@ -69,9 +69,11 @@ The portfolio also connects to a separate FastAPI-based RAG backend that powers 
                                                    | same-origin /api/chat/session + /api/chat
                                                    v
                                           Next.js secure gateways
-                                                   | authenticated /internal/session-chat
+                                                   | signed, authenticated /internal/session-chat
                                                    v
                                           FastAPI RAG Backend
+                                                   |
+                                session, replay, admission and usage controls
                                                    |
                                                    v
                                          Hybrid Retrieval
@@ -86,6 +88,12 @@ The portfolio also connects to a separate FastAPI-based RAG backend that powers 
 The portfolio frontend and AI assistant backend are maintained as separate applications.
 
 This separation allows the Next.js application to focus on presentation and user experience while the Python backend handles retrieval, embeddings, routing, and language-model interaction.
+
+The browser uses same-origin Next.js routes. Session tokens are held in a Secure,
+HttpOnly cookie; backend credentials and Gemini credentials remain server-side.
+The frontend gateway authenticates and signs its backend chat request. See the
+[session-chat gateway notes](docs/session-chat-gateway.md) for the implemented
+request boundary and its limits.
 
 ---
 
@@ -366,7 +374,8 @@ environment files, and do not contact FastAPI, Gemini, or other network services
 
 **Historical checkpoint:** the disconnected UI described in this subsection was
 subsequently integrated. The current local HTTPS/session/RAG flow is documented
-under Local Development; production gateway defaults remain disabled.
+under Local Development. The route's code defaults fail closed; actual production
+environment values are not documented here.
 
 `POST /api/chat/session` is a separate Node.js server-only route. Its feature
 flag is `CHAT_SESSION_ENABLED`: absent, `false`, or any value other than the
@@ -547,12 +556,13 @@ ai-engineer-portfolio/
 
 ### Deployment
 
-The application is structured for deployment with:
-
-- Vercel for the Next.js frontend
-- a separately hosted FastAPI backend
-
-Deployment is currently pending.
+The Next.js portfolio is deployed to Vercel, with the FastAPI assistant hosted
+separately on Render. The deployed site and its six project pages were checked on
+2026-12-11. A real assistant response had previously been confirmed on
+2026-12-10. These are point-in-time checks, not a guarantee of current service
+availability or a statement about current runtime feature-flag values. See the
+[production integration notes](docs/production-integration.md) for the boundaries
+and remaining deployment-dependent checks.
 
 ---
 
@@ -604,9 +614,10 @@ Open **https://localhost:3443** for the working assistant. The launcher is
 `scripts/local_frontend.mjs` in the separate backend repository; it is not a
 second frontend implementation or a production service. It forwards UI/assets/HMR
 to Next.js and invokes the existing frontend gateway factories for API requests.
-The normal Next.js chat route still has no approved production identity provider
-and fails closed; the launcher supplies only an explicit loopback development
-identity. Never expose this local composition through a tunnel or public listener.
+The local launcher supplies an explicit loopback development identity. Never
+expose this local composition through a tunnel or public listener. Production
+visitor identity uses the separately reviewed Vercel ingress adapter described
+in the gateway documentation.
 
 Use the backend's `docs/local-development.md` for private state, TLS certificate
 and startup procedures. The matching backend checkpoint is
@@ -617,10 +628,12 @@ The local backend reads Gemini/Turnstile secrets from its launch-process environ
 the Next.js process needs only the public `NEXT_PUBLIC_TURNSTILE_SITE_KEY` for the
 widget. Do not embed backend credentials in any public variable or browser code.
 
-Live Cloudflare or Gemini requests require explicit authorization. The backend's
-`--session-only` mode intentionally denies chat while preserving session issuance;
-it must be omitted only for an authorized live RAG/Gemini test. Production hosting,
-ingress provenance, deployment configuration and production builds remain unverified.
+The local live integration was verified previously. Do not use the local live
+workflow as a production test or make provider requests without authorization.
+Production deployment and a real assistant response have also been confirmed at
+the dates above; host configuration, ongoing availability, and provider behavior
+remain deployment-dependent and should be checked through approved operational
+procedures rather than inferred from this repository.
 
 ---
 
@@ -644,13 +657,13 @@ npx tsc --noEmit
 npm run build
 ```
 
-These commands are release checks, not a claim that every check has passed.
-Offline tests, lint and TypeScript validation passed for this local checkpoint.
-The latest isolated production-build attempt (Webpack) failed because offline
-networking blocked `next/font/google` downloads of Geist and Geist Mono.
-**Production-build success has not been verified.** Font loading is unchanged;
-an authorized build with the required font access or a separately reviewed font
-change is still needed before deployment. No production deployment has been tested.
+These commands are release checks. The latest recorded frontend verification on
+2026-12-10 passed the Node test suite (120 tests), ESLint, TypeScript, and the
+offline cross-stack regression. An isolated production build of the deployed
+source completed successfully with the Webpack builder, including TypeScript
+checking and static generation. The default local Turbopack build path was not
+verified in that restricted environment; Vercel production deployment itself
+was verified separately. Repeat checks after source changes.
 
 ---
 
@@ -666,10 +679,13 @@ environment files are needed for offline tests.
 
 ## Current Status
 
-The portfolio application is functional locally, including one operator-confirmed
-live HTTPS/Cloudflare/verified-session/RAG/Gemini answer about BundesHost.
-Automated regression tests remain offline and use mocked providers. Local success
-does not establish production ingress trust, build success or deployment readiness.
+The portfolio is deployed on Vercel with its FastAPI assistant hosted separately
+on Render. On 2026-12-11, read-only production checks confirmed the homepage and
+all six project pages responded successfully. One real production assistant
+response had been confirmed on 2026-12-10. This records those specific checks
+only; it does not guarantee current availability or disclose live feature flag
+values. Automated frontend and offline integration tests use mocked provider
+calls and do not make Gemini or Cloudflare requests.
 
 Completed:
 
@@ -685,24 +701,14 @@ Completed:
 - conversational message rendering
 - loading and error states
 - Markdown assistant responses
-- secure session/chat gateway integration (offline tests and controlled local live test)
+- secure session/chat gateway integration (offline tests, controlled local live test, and production response smoke test)
 - FastAPI backend integration
 - ESLint validation
 - TypeScript validation
+- production deployment and static-route verification
 
-Remaining before public release:
-
-- successful production build (current offline font-download blocker)
-- approved production visitor-identity provenance and gateway/backend composition
-- runtime secret, persistent-ledger, backup and operational deployment validation
-
-- final content and link review
-- contact information
-- CV integration
-- final responsive testing
-- production backend configuration
-- frontend deployment
-- backend deployment
+Manual desktop/mobile visual verification and ongoing production availability
+remain operational checks; the prior automated Chrome review did not complete.
 
 ---
 
@@ -725,7 +731,11 @@ AI Engineer focused on machine learning, LLM applications, RAG, agentic AI, back
 Based in Germany.
 
 
-### Disabled secure session-chat gateway — Phase 6B-4G-2
+### Historical implementation snapshot — Phase 6B-4G-2
+
+This section records the feature state and deployment assumptions at that phase;
+later production checks above supersede its statements about availability and
+visitor identity.
 
 `POST /api/chat` now reads the existing `__Host-portfolio-chat` cookie server-side,
 requires a separately scoped chat credential, signs the exact outgoing UTF-8 body
@@ -756,9 +766,8 @@ backend URL is no longer used. `NEXT_PUBLIC_TURNSTILE_SITE_KEY` is an optional
 public widget identifier, never a credential; without it verification is unavailable.
 No environment files or activation flags were changed.
 
-Public chat remains unavailable: the real route still has no approved production
-visitor-identity provider. Do not substitute headers or the test-only resolver.
-The backend's existing production policy denies the legacy endpoint; actual hosting
-ingress, scoped secrets, persistent storage, provider compatibility and HTTPS still
-require deployment verification. Local tests do not establish production readiness.
-See [offline integration checks](tests/README.md) for the complete mocked workflow.
+At that implementation checkpoint, public chat was unavailable because production
+visitor identity had not yet been composed. Later production integration and a
+successful response were confirmed as recorded in [Current Status](#current-status).
+The legacy endpoint remains distinct from the authenticated session-chat route.
+See [offline integration checks](tests/README.md) for the mocked workflow.
